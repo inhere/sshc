@@ -38,6 +38,7 @@ Examples:
   sshc batch-run --hosts devhost,web-2 -- uptime
   sshc brun --hosts devhost,web-2 -- uptime
   sshc batch-run --group testing --script ./deploy.sh
+  sshc batch-run --group testing --script ./deploy.sh -- 'bash {script} api prod'
   sshc batch-run --hosts-file hosts.txt -- hostname
   sshc batch-run --hosts-file ips.txt --auth dev-root --script ./init.sh
   sshc batch-run --hosts devhost,lxc-app -- uptime
@@ -53,6 +54,8 @@ Host sources:
 Notes:
   - Remote commands must be placed after --.
   - Use --script for multiline shell, here-doc, source/venv activation, or heavy quoting.
+  - --script can be combined with -- cmd: {script} in the command is replaced by
+    the shell-quoted remote script path.
   - Saved command_proxy hosts can be mixed with normal SSH hosts for command mode.
   - Every target writes a JSON log line with task_id under the configured logs_path.
   - Every batch writes a summary JSONL record under logs_path/batch.
@@ -137,10 +140,7 @@ func validateNormalBatchRun(opts batchRunFlagOptions, command string) error {
 	if command == "" && strings.TrimSpace(opts.Run.Script) == "" {
 		return errors.New("remote command or --script is required")
 	}
-	if command != "" && strings.TrimSpace(opts.Run.Script) != "" {
-		return errors.New("remote command and --script cannot be used together")
-	}
-	return nil
+	return core.ValidateScriptRunCommand(opts.Run.Script, command)
 }
 
 func buildBatchHostSource(opts batchRunFlagOptions) core.BatchHostSource {

@@ -158,6 +158,35 @@ func BuildRemoteCommand(command string, env map[string]string) (string, error) {
 	return BuildRemoteCommandWithCWD(command, env, "")
 }
 
+// ScriptCmdToken is replaced by the shell-quoted remote script path in a command
+// given together with --script, eg: "bash {script} api prod".
+const ScriptCmdToken = "{script}"
+
+// ValidateScriptRunCommand reports whether command can run the uploaded script.
+// Without --script or without a command there is nothing to validate.
+func ValidateScriptRunCommand(scriptPath, command string) error {
+	if strings.TrimSpace(scriptPath) == "" || strings.TrimSpace(command) == "" {
+		return nil
+	}
+	if strings.Contains(command, ScriptCmdToken) {
+		return nil
+	}
+	return fmt.Errorf("command with --script must contain %s, eg: bash %s arg0", ScriptCmdToken, ScriptCmdToken)
+}
+
+// RenderScriptCommand turns the command that accompanies --script into the real
+// remote command: no command runs the script with bash, otherwise every
+// ScriptCmdToken is replaced by the shell-quoted remote script path.
+func RenderScriptCommand(command, remotePath string) (string, error) {
+	if strings.TrimSpace(command) == "" {
+		return scriptExecuteCommand(remotePath), nil
+	}
+	if err := ValidateScriptRunCommand(remotePath, command); err != nil {
+		return "", err
+	}
+	return strings.ReplaceAll(command, ScriptCmdToken, shellQuote(remotePath)), nil
+}
+
 func BuildRemoteCommandWithCWD(command string, env map[string]string, cwd string) (string, error) {
 	if len(env) == 0 {
 		return withRemoteCWD(command, cwd), nil

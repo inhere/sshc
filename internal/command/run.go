@@ -24,6 +24,7 @@ Examples:
   sshc run devhost -- uptime
   sshc run 192.168.1.10 -- docker ps
   sshc run devhost --script ./deploy.sh
+  sshc run devhost --script ./deploy.sh -- 'bash {script} api prod'
   sshc run devhost --cwd /opt/app -- python -m app
   sshc run inner-db --jump bastion -- hostname
   sshc run devhost --sudo -- apt-get update
@@ -44,6 +45,8 @@ Env file format:
 Notes:
   - Remote commands must be placed after --.
   - Use --script for multiline shell, here-doc, source/venv activation, or heavy quoting.
+  - --script can be combined with -- cmd: {script} in the command is replaced by
+    the shell-quoted remote script path, so the same upload can take arguments.
   - Remote timeout requires the remote host to provide the timeout command.
   - Sudo options require passwordless sudo or a root SSH user.
   - Script mode uploads the local file to /tmp by default and runs it with bash.
@@ -78,20 +81,23 @@ Notes:
 		Func: func(c *gcli.Command, _ []string) error {
 			target := strings.TrimSpace(c.Arg("target").String())
 			rawCommandArgs := c.Arg("command").Strings()
-			if strings.TrimSpace(opts.Script) == "" {
+			scriptPath := strings.TrimSpace(opts.Script)
+			if scriptPath == "" {
 				if len(rawCommandArgs) == 0 {
 					return errors.New("remote command or --script is required")
 				}
 				if rawCommandArgs[0] != "--" {
 					return errors.New("remote command must be placed after --")
 				}
+			} else if len(rawCommandArgs) > 0 && rawCommandArgs[0] != "--" {
+				return errors.New("remote command must be placed after --")
 			}
 			command := strings.TrimSpace(strings.Join(remoteCommandArgs(rawCommandArgs), " "))
-			if command == "" && strings.TrimSpace(opts.Script) == "" {
+			if command == "" && scriptPath == "" {
 				return errors.New("remote command or --script is required")
 			}
-			if command != "" && strings.TrimSpace(opts.Script) != "" {
-				return errors.New("remote command and --script cannot be used together")
+			if err := core.ValidateScriptRunCommand(scriptPath, command); err != nil {
+				return err
 			}
 
 			runOptions, err := buildRunOptions(*opts)

@@ -604,7 +604,7 @@ func TestRunDoesNotPrintScriptFailureContextForCommandFailure(t *testing.T) {
 	}
 }
 
-func TestRunRejectsCommandAndScriptTogether(t *testing.T) {
+func TestRunPassesScriptCommandToRemote(t *testing.T) {
 	withTempConfig(t)
 	store := &core.Store{Hosts: []core.Host{{
 		Name:     "devhost",
@@ -617,9 +617,31 @@ func TestRunRejectsCommandAndScriptTogether(t *testing.T) {
 		t.Fatalf("save store: %v", err)
 	}
 
+	var gotCommand string
+	var gotOpts core.RunOptions
+	t.Cleanup(setRunRemoteForTest(func(host core.Host, command string, opts core.RunOptions) ([]byte, error) {
+		gotCommand = command
+		gotOpts = opts
+		return []byte("ok\n"), nil
+	}))
+
+	app := newTestApp()
+	if err := app.RunWithArgs([]string{"run", "--script", "deploy.sh", "devhost", "--", "bash {script} api prod"}); err != nil {
+		t.Fatalf("run script with command: %v", err)
+	}
+	if gotCommand != "bash {script} api prod" {
+		t.Fatalf("command = %q", gotCommand)
+	}
+	if gotOpts.ScriptPath != "deploy.sh" || gotOpts.RemoteScriptPath == "" {
+		t.Fatalf("options = %+v", gotOpts)
+	}
+}
+
+func TestRunRejectsScriptCommandWithoutToken(t *testing.T) {
+	withTempConfig(t)
 	app := newTestApp()
 	err := app.RunWithArgs([]string{"run", "--script", "deploy.sh", "devhost", "--", "hostname"})
-	if err == nil || !strings.Contains(err.Error(), "cannot be used together") {
+	if err == nil || !strings.Contains(err.Error(), "must contain {script}") {
 		t.Fatalf("err = %v", err)
 	}
 }

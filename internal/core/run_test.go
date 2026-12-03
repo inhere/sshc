@@ -34,6 +34,46 @@ func TestLoadRunEnvAndBuildRemoteCommand(t *testing.T) {
 	}
 }
 
+func TestRenderScriptCommand(t *testing.T) {
+	t.Run("no command runs the script with bash", func(t *testing.T) {
+		got, err := RenderScriptCommand("", "/tmp/sshc-run-1.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "bash '/tmp/sshc-run-1.sh'" {
+			t.Fatalf("command = %q", got)
+		}
+	})
+
+	t.Run("token becomes the quoted remote path", func(t *testing.T) {
+		got, err := RenderScriptCommand("bash {script} api prod", "/tmp/my dir/sshc-run-1.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "bash '/tmp/my dir/sshc-run-1.sh' api prod"
+		if got != want {
+			t.Fatalf("command = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("every token is replaced", func(t *testing.T) {
+		got, err := RenderScriptCommand("diff {script} {script}.bak", "/tmp/x.sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "diff '/tmp/x.sh' '/tmp/x.sh'.bak" {
+			t.Fatalf("command = %q", got)
+		}
+	})
+
+	t.Run("command without token is rejected", func(t *testing.T) {
+		_, err := RenderScriptCommand("hostname", "/tmp/x.sh")
+		if err == nil || !strings.Contains(err.Error(), "must contain {script}") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
 func TestBuildRemoteCommandWithCWD(t *testing.T) {
 	command, err := BuildRemoteCommandWithCWD("python -m app", map[string]string{"APP_ENV": "prod"}, "/opt/my app")
 	if err != nil {

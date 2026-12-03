@@ -115,7 +115,7 @@ func ExecuteRemote(host Host, command string, opts RunOptions) ([]byte, error) {
 	defer client.Close()
 
 	if opts.ScriptPath != "" {
-		return executeRemoteScript(client, opts)
+		return executeRemoteScript(client, command, opts)
 	}
 
 	remoteCommand, err := BuildRemoteRunCommand(command, opts)
@@ -334,7 +334,7 @@ func loginTermName(explicit string) string {
 	return name
 }
 
-func executeRemoteScript(client RemoteClient, opts RunOptions) ([]byte, error) {
+func executeRemoteScript(client RemoteClient, command string, opts RunOptions) ([]byte, error) {
 	remoteScriptPath := opts.RemoteScriptPath
 	if remoteScriptPath == "" {
 		remoteScriptPath = NewRemoteScriptPath(Now())
@@ -351,7 +351,11 @@ func executeRemoteScript(client RemoteClient, opts RunOptions) ([]byte, error) {
 	if _, err := client.Run("chmod " + remoteScriptMode(opts) + " " + shellQuote(remoteScriptPath)); err != nil {
 		return nil, err
 	}
-	remoteCommand, err := BuildRemoteCommandWithCWD(scriptExecuteCommand(remoteScriptPath), opts.Env, opts.CWD)
+	runCommand, err := RenderScriptCommand(command, remoteScriptPath)
+	if err != nil {
+		return nil, err
+	}
+	remoteCommand, err := BuildRemoteCommandWithCWD(runCommand, opts.Env, opts.CWD)
 	if err != nil {
 		return nil, err
 	}

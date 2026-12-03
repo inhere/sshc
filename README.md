@@ -489,6 +489,7 @@ the temporary script is uploaded to the `via` host, not into the logical target.
 
 ```bash
 sshc run devhost --script ./deploy.sh
+sshc run devhost --script ./deploy.sh -- 'bash {script} api prod'
 sshc run devhost --script ./deploy.sh --cwd /opt/app
 sshc run devhost --script ./deploy.sh --remote-script-dir /opt/app/tmp
 sshc run devhost --script ./deploy.sh --keep-remote-script
@@ -496,6 +497,15 @@ sshc run devhost --script ./deploy.sh --keep-remote-script
 
 Use `--script` for multiline shell, here-doc, `source` or virtualenv activation,
 or commands that require heavy quoting.
+
+`--script` and `-- cmd` can be used together: `{script}` in the command is
+replaced by the shell-quoted remote script path, so one upload can take
+arguments without a separate `scp` step:
+
+```bash
+sshc run devhost --script ./deploy.sh -- 'bash {script} api prod'
+sshc run devhost --script ./run.sh -- 'source {script} && deploy api'
+```
 
 Script mode uploads the local file to `/tmp` by default and runs it with `bash`.
 Use `--remote-script-dir` when `/tmp` has restrictive mount options, permissions,
@@ -507,6 +517,7 @@ or cleanup policies.
 sshc batch-run --hosts devhost,web-2 -- uptime
 sshc brun --hosts devhost,web-2 -- hostname
 sshc batch-run --group testing --parallel 5 --script ./deploy.sh
+sshc batch-run --group testing --script ./deploy.sh -- 'bash {script} api prod'
 sshc batch-run --hosts-file hosts.txt -- hostname
 sshc batch-run --hosts-file ips.txt --auth dev-root --script ./init.sh
 sshc batch-run --hosts devhost,web-2 --summary table -- uptime
