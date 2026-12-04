@@ -42,6 +42,7 @@ orchestration platform. It focuses on the operational gap between ad hoc
 - Upload files with `upload/up` and download files with `download` over SFTP
   - Verify single-file transfers with SHA256
 - Keep per-host JSONL run logs under `~/.config/sshc/logs/`
+  - Stream long-running output to the console with `run --stream`
 - Open an interactive remote PTY with `login/connect`
 - Forward remote DB/Redis ports to local loopback with `tunnel/tun`
   - Save named tunnel profiles, host or unregistered-address targets, multiple rules per session
@@ -377,6 +378,15 @@ sshc run devhost --efile ./remote.env -- env
 ```
 
 Remote commands must be placed after `--`.
+
+`--stream` forwards remote stdout and stderr to the console while the command
+runs, which suits `tail -f`, long builds and tools that keep printing until they
+are stopped. The run log keeps up to 4 MiB of that output and appends a
+truncation marker when the rest was dropped.
+
+```bash
+sshc run devhost --stream -- tail -f /var/log/my-app/app.log
+```
 
 Environment files support comments, blank lines, plain `KEY=value`, and
 `export KEY=value` lines:

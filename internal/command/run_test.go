@@ -646,6 +646,70 @@ func TestRunRejectsScriptCommandWithoutToken(t *testing.T) {
 	}
 }
 
+func TestRunStreamsOutputToConsole(t *testing.T) {
+	withTempConfig(t)
+	if err := core.SaveStore(&core.Store{Hosts: []core.Host{{
+		Name:     "devhost",
+		IP:       "10.0.0.8",
+		User:     "root",
+		Password: "secret",
+		Port:     22,
+	}}}); err != nil {
+		t.Fatalf("save store: %v", err)
+	}
+
+	var gotOpts core.RunOptions
+	t.Cleanup(setRunRemoteForTest(func(host core.Host, command string, opts core.RunOptions) ([]byte, error) {
+		gotOpts = opts
+		return []byte("ok\n"), nil
+	}))
+
+	var out bytes.Buffer
+	t.Cleanup(setCommandOutputForTest(&out))
+
+	if err := newTestApp().RunWithArgs([]string{"run", "--stream", "devhost", "--", "uptime"}); err != nil {
+		t.Fatalf("run --stream: %v", err)
+	}
+	if gotOpts.Stream == nil {
+		t.Fatal("stream writer was not passed to the runner")
+	}
+	if out.String() != "" {
+		t.Fatalf("streamed output printed again at the end: %q", out.String())
+	}
+}
+
+func TestRunWithoutStreamPrintsBufferedOutput(t *testing.T) {
+	withTempConfig(t)
+	if err := core.SaveStore(&core.Store{Hosts: []core.Host{{
+		Name:     "devhost",
+		IP:       "10.0.0.8",
+		User:     "root",
+		Password: "secret",
+		Port:     22,
+	}}}); err != nil {
+		t.Fatalf("save store: %v", err)
+	}
+
+	var gotOpts core.RunOptions
+	t.Cleanup(setRunRemoteForTest(func(host core.Host, command string, opts core.RunOptions) ([]byte, error) {
+		gotOpts = opts
+		return []byte("ok\n"), nil
+	}))
+
+	var out bytes.Buffer
+	t.Cleanup(setCommandOutputForTest(&out))
+
+	if err := newTestApp().RunWithArgs([]string{"run", "devhost", "--", "uptime"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if gotOpts.Stream != nil {
+		t.Fatal("stream writer set without --stream")
+	}
+	if out.String() != "ok\n" {
+		t.Fatalf("output = %q, want the buffered output", out.String())
+	}
+}
+
 func TestRunRejectsRemoteScriptDirWithoutScript(t *testing.T) {
 	withTempConfig(t)
 	app := newTestApp()

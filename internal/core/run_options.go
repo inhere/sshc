@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"sort"
@@ -23,6 +24,9 @@ type RunOptions struct {
 	RemoteScriptDir  string
 	RemoteScriptPath string
 	KeepRemoteScript bool
+	// Stream, when set, receives remote output as it arrives instead of only
+	// after the command exits. The output is still captured for the run log.
+	Stream io.Writer
 }
 
 func remoteTimeoutCommand(command string, opts RunOptions) string {

@@ -1,7 +1,6 @@
 package core
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -114,13 +113,7 @@ func ExecuteCommandProxy(host Host, command string, opts RunOptions) ([]byte, er
 	}
 	defer client.Close()
 
-	clientTimeout := remoteClientTimeout(opts)
-	if clientTimeout <= 0 {
-		return client.Run(plan.ProxiedCommand)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout)
-	defer cancel()
-	return client.RunContext(ctx, plan.ProxiedCommand)
+	return runRemoteCommand(client, plan.ProxiedCommand, opts)
 }
 
 func LoginCommandProxy(host Host, opts LoginOptions) error {

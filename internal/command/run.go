@@ -32,6 +32,7 @@ Examples:
   sshc run devhost --timeout 30s --kill-after 5s -- systemctl status nginx
   sshc run devhost -e APP_ENV=prod -e DEBUG=1 -- printenv APP_ENV
   sshc run devhost --efile ./remote.env -- env
+  sshc run devhost --stream -- tail -f /var/log/app.log
   sshc run lxc-app -- hostname
   sshc run devhost --script ./deploy.sh --keep-remote-script
   sshc run devhost --script ./deploy.sh --remote-script-dir /opt/app/tmp
@@ -47,6 +48,8 @@ Notes:
   - Use --script for multiline shell, here-doc, source/venv activation, or heavy quoting.
   - --script can be combined with -- cmd: {script} in the command is replaced by
     the shell-quoted remote script path, so the same upload can take arguments.
+  - --stream prints remote stdout and stderr as they arrive; the run log keeps
+    up to 4 MiB of that output and marks the rest as truncated.
   - Remote timeout requires the remote host to provide the timeout command.
   - Sudo options require passwordless sudo or a root SSH user.
   - Script mode uploads the local file to /tmp by default and runs it with bash.
@@ -71,6 +74,7 @@ Notes:
 			c.StrOpt(&opts.ViaJump, "via-jump", "", "", "create a temporary forward through a saved SSH host")
 			c.BoolOpt(&opts.TrustNewHost, "trust-new-host", "", false, "interactively confirm an unknown host key")
 			c.BoolOpt(&opts.Sudo, "sudo", "", false, "run remote command with sudo")
+			c.BoolOpt(&opts.Stream, "stream", "", false, "stream remote output to the console as it arrives")
 			c.StrOpt(&opts.SudoUser, "sudo-user", "", "", "run remote command as user via sudo")
 			c.StrOpt(&opts.Script, "script", "", "", "local shell script to upload and run")
 			c.StrOpt(&opts.RemoteScriptDir, "remote-script-dir", "", "", "remote directory for uploaded script")
@@ -120,6 +124,9 @@ Notes:
 			if err := applyHostRunDefaults(&runOptions, host); err != nil {
 				return err
 			}
+			if opts.Stream {
+				runOptions.Stream = cmdOutput(c)
+			}
 
 			startedAt := core.Now()
 			if runOptions.ScriptPath != "" && runOptions.RemoteScriptPath == "" {
@@ -143,7 +150,7 @@ Notes:
 				RemoteScript:     runOptions.RemoteScriptPath,
 				KeepRemoteScript: runOptions.KeepRemoteScript,
 			})
-			if len(out) > 0 {
+			if len(out) > 0 && !opts.Stream {
 				fmt.Fprint(cmdOutput(c), string(out))
 			}
 			if err != nil {
@@ -205,6 +212,7 @@ type runFlagOptions struct {
 	ViaJump          string
 	TrustNewHost     bool
 	Sudo             bool
+	Stream           bool
 	SudoUser         string
 	Script           string
 	RemoteScriptDir  string

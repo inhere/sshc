@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -11,6 +12,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/melbahja/goph"
@@ -29,6 +32,9 @@ const (
 	defaultKeepaliveEvery  = 30 * time.Second
 	defaultKeepaliveWait   = 10 * time.Second
 	defaultInputWriteWait  = 10 * time.Second
+	// streamCaptureLimit bounds the output kept for the run log when the same
+	// output is streamed to the console.
+	streamCaptureLimit = 4 << 20
 )
 
 type TransferResult struct {
@@ -122,14 +128,101 @@ func ExecuteRemote(host Host, command string, opts RunOptions) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return runRemoteCommand(client, remoteCommand, opts)
+}
+
+// runRemoteCommand runs one prepared remote command and returns the output kept
+// for the run log. With RunOptions.Stream set the output also goes to that
+// writer as it arrives.
+func runRemoteCommand(client RemoteClient, command string, opts RunOptions) ([]byte, error) {
+	if opts.Stream != nil {
+		return runRemoteStreaming(client, command, opts)
+	}
 	clientTimeout := remoteClientTimeout(opts)
 	if clientTimeout <= 0 {
-		return client.Run(remoteCommand)
+		return client.Run(command)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout)
 	defer cancel()
-	return client.RunContext(ctx, remoteCommand)
+	return client.RunContext(ctx, command)
+}
+
+// runRemoteStreaming forwards remote stdout and stderr to opts.Stream while the
+// command runs, and keeps a bounded copy for the run log.
+func runRemoteStreaming(client RemoteClient, command string, opts RunOptions) ([]byte, error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+
+	capture := newLimitedBuffer(streamCaptureLimit)
+	writers := io.MultiWriter(opts.Stream, capture)
+	session.Stdout = writers
+	session.Stderr = writers
+
+	if err := session.Start(command); err != nil {
+		return capture.logBytes(), err
+	}
+
+	var timedOut atomic.Bool
+	if clientTimeout := remoteClientTimeout(opts); clientTimeout > 0 {
+		timer := time.AfterFunc(clientTimeout, func() {
+			timedOut.Store(true)
+			_ = session.Close()
+		})
+		defer timer.Stop()
+	}
+
+	waitErr := session.Wait()
+	if timedOut.Load() {
+		return capture.logBytes(), fmt.Errorf("remote command timed out after %s", remoteClientTimeout(opts))
+	}
+	return capture.logBytes(), waitErr
+}
+
+// limitedBuffer keeps at most limit bytes and records that it dropped output.
+type limitedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func newLimitedBuffer(limit int) *limitedBuffer {
+	return &limitedBuffer{limit: limit}
+}
+
+// Write keeps what fits and reports success: the console stream must not fail
+// because the log copy hit its limit.
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	room := b.limit - b.buf.Len()
+	switch {
+	case room <= 0:
+		b.truncated = b.truncated || len(p) > 0
+	case len(p) > room:
+		b.buf.Write(p[:room])
+		b.truncated = true
+	default:
+		b.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+// logBytes returns the captured output, with a marker when output was dropped.
+func (b *limitedBuffer) logBytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	data := append([]byte(nil), b.buf.Bytes()...)
+	if b.truncated {
+		data = append(data, fmt.Sprintf("\n[sshc: output truncated to %d MiB for the run log]\n", b.limit>>20)...)
+	}
+	return data
 }
 
 func LoginRemote(host Host) error {
@@ -361,14 +454,7 @@ func executeRemoteScript(client RemoteClient, command string, opts RunOptions) (
 	}
 	remoteCommand = remoteSudoCommand(remoteCommand, opts)
 	remoteCommand = remoteTimeoutCommand(remoteCommand, opts)
-	clientTimeout := remoteClientTimeout(opts)
-	if clientTimeout <= 0 {
-		return client.Run(remoteCommand)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), clientTimeout)
-	defer cancel()
-	return client.RunContext(ctx, remoteCommand)
+	return runRemoteCommand(client, remoteCommand, opts)
 }
 
 func uploadRemoteScript(client RemoteClient, localPath, remotePath string) error {

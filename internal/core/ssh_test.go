@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
@@ -12,10 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gookit/goutil/x/assert"
+	"github.com/melbahja/goph"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -153,6 +156,26 @@ func receiveWithin(ch <-chan struct{}, timeout time.Duration) bool {
 // one, the way some network devices do.
 func startSessionExitServer(t *testing.T, status *uint32) string {
 	t.Helper()
+	return startSessionServer(t, func(channel ssh.Channel, requests <-chan *ssh.Request) {
+		defer channel.Close()
+		for request := range requests {
+			if request.Type != "exec" && request.Type != "shell" {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			_ = request.Reply(true, nil)
+			if status != nil {
+				_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{*status}))
+			}
+			return
+		}
+	})
+}
+
+// startSessionServer runs a test SSH server that hands every accepted session
+// channel to handle.
+func startSessionServer(t *testing.T, handle func(ssh.Channel, <-chan *ssh.Request)) string {
+	t.Helper()
 	_, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -176,13 +199,13 @@ func startSessionExitServer(t *testing.T, status *uint32) string {
 			if err != nil {
 				return
 			}
-			go serveSessionExit(conn, config, status)
+			go serveSessionChannels(conn, config, handle)
 		}
 	}()
 	return listener.Addr().String()
 }
 
-func serveSessionExit(conn net.Conn, config *ssh.ServerConfig, status *uint32) {
+func serveSessionChannels(conn net.Conn, config *ssh.ServerConfig, handle func(ssh.Channel, <-chan *ssh.Request)) {
 	serverConn, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		_ = conn.Close()
@@ -200,21 +223,106 @@ func serveSessionExit(conn net.Conn, config *ssh.ServerConfig, status *uint32) {
 		if err != nil {
 			continue
 		}
-		go func() {
-			defer channel.Close()
-			for request := range channelReqs {
-				if request.Type != "exec" && request.Type != "shell" {
-					_ = request.Reply(false, nil)
-					continue
-				}
-				_ = request.Reply(true, nil)
-				if status != nil {
-					_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{*status}))
-				}
-				return
-			}
-		}()
+		go handle(channel, channelReqs)
 	}
+}
+
+func TestRunRemoteStreamingForwardsOutputBeforeExit(t *testing.T) {
+	release := make(chan struct{})
+	addr := startSessionServer(t, func(channel ssh.Channel, requests <-chan *ssh.Request) {
+		defer channel.Close()
+		for request := range requests {
+			if request.Type != "exec" && request.Type != "shell" {
+				_ = request.Reply(false, nil)
+				continue
+			}
+			_ = request.Reply(true, nil)
+			_, _ = channel.Write([]byte("first chunk\n"))
+			<-release
+			_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+			return
+		}
+	})
+	client := &remoteClient{Client: &goph.Client{Client: dialTestSSHClient(t, addr), Config: &goph.Config{}}}
+
+	out := &syncBuffer{}
+	done := make(chan error, 1)
+	var captured []byte
+	go func() {
+		data, err := runRemoteCommand(client, "cat", RunOptions{Stream: out})
+		captured = data
+		done <- err
+	}()
+
+	if !waitForSubstring(out, "first chunk", 3*time.Second) {
+		t.Fatalf("output did not arrive while the command was running; got %q", out.String())
+	}
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("streamed run error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("streamed run did not finish")
+	}
+	if !strings.Contains(string(captured), "first chunk") {
+		t.Fatalf("captured = %q", captured)
+	}
+}
+
+func TestLimitedBufferTruncatesAndMarksTheLog(t *testing.T) {
+	buffer := newLimitedBuffer(8)
+	if _, err := buffer.Write([]byte("0123456789")); err != nil {
+		t.Fatalf("Write error = %v", err)
+	}
+	if _, err := buffer.Write([]byte("abc")); err != nil {
+		t.Fatalf("Write error = %v", err)
+	}
+
+	logText := string(buffer.logBytes())
+	if !strings.HasPrefix(logText, "01234567") || !strings.Contains(logText, "output truncated to 0 MiB") {
+		t.Fatalf("log = %q", logText)
+	}
+}
+
+func TestLimitedBufferKeepsSmallOutputWhole(t *testing.T) {
+	buffer := newLimitedBuffer(64)
+	_, _ = buffer.Write([]byte("hello\n"))
+
+	if got, want := string(buffer.logBytes()), "hello\n"; got != want {
+		t.Fatalf("log = %q, want %q", got, want)
+	}
+}
+
+// syncBuffer is a goroutine-safe writer used to observe streamed output.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func waitForSubstring(out *syncBuffer, want string, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if strings.Contains(out.String(), want) {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
 }
 
 func runTestSSHCommand(t *testing.T, client *ssh.Client, command string) error {
