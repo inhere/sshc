@@ -7,7 +7,7 @@ require (
 	github.com/gookit/cliui v0.5.4
 	github.com/gookit/color v1.6.3
 	github.com/gookit/gcli/v3 v3.8.7
-	github.com/gookit/goutil v0.9.0
+	github.com/gookit/goutil v0.10.0
 	github.com/gookit/rux/v2 v2.1.4
 	github.com/melbahja/goph v1.5.2
 	github.com/pkg/sftp v1.13.13
