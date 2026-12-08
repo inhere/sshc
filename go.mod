@@ -11,7 +11,7 @@ require (
 	github.com/gookit/rux/v2 v2.1.4
 	github.com/melbahja/goph v1.5.2
 	github.com/pkg/sftp v1.13.13
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/term v0.48.0
 )
 
