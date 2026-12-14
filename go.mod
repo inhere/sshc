@@ -11,8 +11,8 @@ require (
 	github.com/gookit/rux/v2 v2.1.4
 	github.com/melbahja/goph v1.5.2
 	github.com/pkg/sftp v1.13.13
-	golang.org/x/crypto v0.59.0
-	golang.org/x/term v0.48.0
+	golang.org/x/crypto v0.61.0
+	golang.org/x/term v0.49.0
 )
 
 require (
@@ -21,6 +21,6 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )
